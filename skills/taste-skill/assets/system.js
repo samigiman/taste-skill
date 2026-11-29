@@ -188,8 +188,55 @@ function faq() {
 /* ------------------------------------------------------------------ opening hours
    today's row in the venue's time zone, from data-tz on the dl; never the visitor's clock */
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+/* the page's language (<html lang>) picks the words system.js writes and the day names it reads in a dt; a
+   language without a table keeps English. data-days on the dt (references/system.md) reads the same in every one */
+const LANG = String(document.documentElement.lang || '').toLowerCase().split('-')[0];
+const TEXTS = {
+  en: {
+    days: { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' },
+    today: 'today', tomorrow: 'tomorrow',
+    openUntil: to => `Open now, until ${to}`,
+    opensAt: (when, from) => `Closed, opens ${when} at ${from}`,
+  },
+  az: {
+    days: { sun: 'bazar', mon: 'bazar ertəsi', tue: 'çərşənbə axşamı', wed: 'çərşənbə', thu: 'cümə axşamı', fri: 'cümə', sat: 'şənbə' },
+    today: 'bu gün', tomorrow: 'sabah',
+    // a case ending on a time follows how the number is said (7:30-da, 7:45-də); "saat" and "-dək" need none
+    openUntil: to => `İndi açıqdır, saat ${to}-dək`,
+    opensAt: (when, from) => `Bağlıdır, açılış: ${when}, saat ${from}`,
+  },
+  ru: {
+    // "opens on Tuesday": the day takes в/во and the accusative
+    days: { sun: 'в воскресенье', mon: 'в понедельник', tue: 'во вторник', wed: 'в среду', thu: 'в четверг', fri: 'в пятницу', sat: 'в субботу' },
+    today: 'сегодня', tomorrow: 'завтра',
+    openUntil: to => `Открыто, до ${to}`,
+    opensAt: (when, from) => `Закрыто, откроется ${when} в ${from}`,
+  },
+};
+const TEXT = TEXTS[LANG] || TEXTS.en;
+/* day words a dt may be written in, rewritten to the English ones daySet reads. Longer names first: Azerbaijani
+   "bazar" starts "bazar ertəsi", "çərşənbə" starts "çərşənbə axşamı" and ends in "şənbə", "cümə" starts "cümə axşamı" */
+const DAY_WORDS = {
+  az: [
+    ['bazar ertəsi', 'mon'], ['çərşənbə axşamı', 'tue'], ['cümə axşamı', 'thu'], ['çərşənbə', 'wed'], ['cümə', 'fri'],
+    ['şənbə', 'sat'], ['bazar', 'sun'], ['hər gün', 'daily'], ['həftə içi', 'weekdays'], ['iş günləri', 'weekdays'],
+    ['həftə sonu', 'weekends'], ['həftəsonu', 'weekends'], ['və', 'and'],
+  ],
+  ru: [
+    ['понедельник[а]?', 'mon'], ['вторник[а]?', 'tue'], ['сред[ауы]', 'wed'], ['четверг[а]?', 'thu'], ['пятниц[ауы]', 'fri'],
+    ['суббот[ауы]', 'sat'], ['воскресень[ея]', 'sun'], ['пн', 'mon'], ['вт', 'tue'], ['ср', 'wed'], ['чт', 'thu'],
+    ['пт', 'fri'], ['сб', 'sat'], ['вс', 'sun'], ['ежедневно', 'daily'], ['каждый день', 'daily'], ['без выходных', 'daily'],
+    ['будние дни', 'weekdays'], ['будни', 'weekdays'], ['по будням', 'weekdays'], ['выходные', 'weekends'],
+    ['по', 'to'], ['и', 'and'],
+  ],
+}[LANG];
+const DAY_RES = DAY_WORDS?.map(([w, en]) => [new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'gu'), en]);
+// "İ" lower-cases to "i" plus a combining dot outside a Turkic locale; drop the dot so "İş günləri" still reads
+const lower = s => s.toLowerCase().normalize('NFD').replace(/̇/g, '').normalize('NFC');
 function daySet(text) {
-  const t = String(text || '').toLowerCase().replace(/\bweekdays\b/g, 'mon to fri').replace(/\bweekends?\b/g, 'sat and sun');
+  let t = lower(String(text || ''));
+  if (DAY_RES) for (const [re, en] of DAY_RES) t = t.replace(re, en);
+  t = t.replace(/\bweekdays\b/g, 'mon to fri').replace(/\bweekends?\b/g, 'sat and sun');
   if (/\b(daily|every day|all week|mon(day)?\s*(?:-|–|to)\s*sun(day)?)\b/.test(t)) return new Set(DAYS);
   const hits = [...t.matchAll(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?/g)];
   if (!hits.length) return null;
@@ -227,7 +274,6 @@ function hours() {
 /* [data-open-now] (a line in the visit block or the hero's notice) reads "Open now, until 16:00" or
    "Closed, opens Tuesday at 7:30" from the first dl.hours with data-tz, in the venue's time zone; its
    own text stays when the hours cannot be read (no data-tz, a row without times) */
-const DAY_NAMES = { sun: 'Sunday', mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday' };
 function openNow() {
   const outs = document.querySelectorAll('[data-open-now]');
   const dl = document.querySelector('dl.hours[data-tz]');
@@ -247,19 +293,19 @@ function openNow() {
       const days = daySet(dt.dataset.days ? dt.dataset.days.replace(/,/g, ' and ') : dt.textContent);
       if (!days?.has(DAYS[day])) continue;
       const dd = dt.nextElementSibling;
-      const m = dd && dd.tagName === 'DD' && dd.textContent.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(?:to|-|–|until)\s*(\d{1,2})(?:[:.](\d{2}))?/);
+      const m = dd && dd.tagName === 'DD' && dd.textContent.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(?:to|-|–|—|until|до)\s*(\d{1,2})(?:[:.](\d{2}))?/);
       return m ? { open: +m[1] * 60 + (+m[2] || 0), close: +m[3] * 60 + (+m[4] || 0), from: m[1] + (m[2] ? ':' + m[2] : ''), to: m[3] + (m[4] ? ':' + m[4] : ':00') } : { closed: true };
     }
     return null;
   };
   const t = span(today);
   let text = null;
-  if (t && !t.closed && nowMin >= t.open && nowMin < t.close) text = `Open now, until ${t.to}`;
+  if (t && !t.closed && nowMin >= t.open && nowMin < t.close) text = TEXT.openUntil(t.to);
   else {
     for (let k = 0; k < 8 && !text; k++) {
       const d = (today + k) % 7, s2 = span(d);
       if (!s2 || s2.closed || (k === 0 && nowMin >= s2.open)) continue;
-      text = `Closed, opens ${k === 0 ? 'today' : k === 1 ? 'tomorrow' : DAY_NAMES[DAYS[d]]} at ${s2.from}`;
+      text = TEXT.opensAt(k === 0 ? TEXT.today : k === 1 ? TEXT.tomorrow : TEXT.days[DAYS[d]], s2.from);
     }
   }
   if (text) outs.forEach(o => { o.textContent = text; });
